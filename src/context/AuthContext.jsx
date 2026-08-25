@@ -35,20 +35,36 @@ export function AuthProvider({ children }) {
     return data
   }, [])
 
-  const refreshProfile = useCallback(async () => {
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) {
-      setUser(null); setProfile(null); setCompany(null)
+  const loadAuthState = useCallback(async (authUser, mounted) => {
+    if (!authUser) {
+      if (!mounted || mounted()) return
+      setUser(null)
+      setProfile(null)
+      setCompany(null)
       return
     }
-    setUser(user)
-    const p = await fetchProfile(user.id)
+
+    if (!mounted || mounted()) setUser(authUser)
+
+    const p = await fetchProfile(authUser.id)
+    if (mounted && !mounted()) return
+
     setProfile(p)
-    if (p?.company_id) {
-      const c = await fetchCompany(p.company_id)
-      setCompany(c)
+
+    if (!p?.company_id) {
+      setCompany(null)
+      return
     }
+
+    const c = await fetchCompany(p.company_id)
+    if (mounted && !mounted()) return
+    setCompany(c || null)
   }, [fetchProfile, fetchCompany])
+
+  const refreshProfile = useCallback(async () => {
+    const { data: { user: authUser } } = await supabase.auth.getUser()
+    await loadAuthState(authUser)
+  }, [loadAuthState])
 
   useEffect(() => {
     let mounted = true
@@ -56,44 +72,33 @@ export function AuthProvider({ children }) {
     const init = async () => {
       const { data: { session } } = await supabase.auth.getSession()
       if (!mounted) return
-      if (session?.user) {
-        setUser(session.user)
-        const p = await fetchProfile(session.user.id)
-        if (!mounted) return
-        setProfile(p)
-        if (p?.company_id) {
-          const c = await fetchCompany(p.company_id)
-          if (!mounted) return
-          setCompany(c)
-        }
-      }
-      setIsLoading(false)
+
+      await loadAuthState(session?.user, () => mounted)
+      if (mounted) setIsLoading(false)
     }
 
     init()
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      (async () => {
-        if (event === 'SIGNED_OUT' || !session?.user) {
-          setUser(null); setProfile(null); setCompany(null)
-          return
-        }
-        setUser(session.user)
-        const p = await fetchProfile(session.user.id)
-        setProfile(p)
-        if (p?.company_id) {
-          const c = await fetchCompany(p.company_id)
-          setCompany(c)
-        }
-      })()
+      if (event === 'SIGNED_OUT' || !session?.user) {
+        setUser(null)
+        setProfile(null)
+        setCompany(null)
+        setIsLoading(false)
+        return
+      }
+
+      void loadAuthState(session.user, () => mounted)
     })
 
     return () => { mounted = false; subscription?.unsubscribe() }
-  }, [fetchProfile, fetchCompany])
+  }, [loadAuthState])
 
   const signOut = useCallback(async () => {
     await supabase.auth.signOut()
-    setUser(null); setProfile(null); setCompany(null)
+    setUser(null)
+    setProfile(null)
+    setCompany(null)
   }, [])
 
   const value = {
